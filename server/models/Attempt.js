@@ -1,0 +1,42 @@
+const mongoose = require("mongoose")
+const Schema = mongoose.Schema;
+
+const attemptSchema = new mongoose.Schema({
+    studentName: {
+      type: String,
+      required: true
+    },
+    quizId: {
+      type: Schema.Types.ObjectId,
+      ref: 'Quiz',
+      required: true
+    },
+    score: {
+      type: Number,
+      required: true
+    },
+    totalQuestions: {
+       type: Number,
+       required: true 
+    },
+    answers: [
+      {
+        questionId: {
+          type: Schema.Types.ObjectId,
+          ref: 'Question',
+          required: true
+        },
+        selectedOption: {
+          type: Schema.Types.ObjectId,
+          ref: 'Question.options'
+        }
+      }
+    ],
+    completedAt: {
+      type: Date,
+      default: Date.now
+    }
+  }, { timestamps: true });
+  
+  module.exports = mongoose.model('Attempt', attemptSchema);
+  
