@@ -1,5 +1,7 @@
 const express = require("express");
 const app = express();
+const http = require("http");
+const { Server } = require("socket.io");
 require("dotenv").config();
 const cookieParser = require("cookie-parser");
 const cors = require("cors");
@@ -22,6 +24,21 @@ app.use(
 	})
 );
 
+// Create HTTP server
+const server = http.createServer(app);
+
+// Initialize Socket.io
+const io = new Server(server, {
+  cors: {
+    origin: process.env.CORS_ORIGIN || "http://localhost:5173",
+    credentials: true,
+  },
+});
+
+// Import and use socket handlers
+const quizSocket = require("./sockets/quizSocket");
+quizSocket(io);
+
 // Routes
 app.use("/api/v1", routes);
 
@@ -33,6 +50,6 @@ app.get("/", (req, res) => {
 	});
 });
 
-app.listen(PORT, () => {
+server.listen(PORT, () => {
 	console.log(`App is running on port ${PORT}`);
 });

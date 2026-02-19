@@ -1,342 +1,154 @@
 const QuizSession = require("../models/QuizSession");
 const Quiz = require("../models/Quiz");
-const Question = require("../models/Question");
-const QRCode = require("qrcode");
-const { customAlphabet } = require("nanoid");
+const User = require("../models/User");
+const nanoid = require("nanoid");
 
-// Generate 6-character uppercase alphanumeric code
-const nanoid = customAlphabet("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", 6);
-
-// Create a new quiz session
 exports.createSession = async (req, res) => {
   try {
-    const { quizId, batchId } = req.body;
-    const teacherId = req.user.id;
+    const { quizId } = req.body;
+    const userId = req.user.id; 
 
-    // Verify quiz exists and belongs to teacher
-    const quiz = await Quiz.findById(quizId);
-
-    if (!quiz) {
-      return res.status(404).json({
-        success: false,
-        message: "Quiz not found",
-      });
-    }
-
-    if (quiz.createdBy.toString() !== teacherId && req.user.role !== "admin") {
-      return res.status(403).json({
-        success: false,
-        message: "You don't have permission to create a session for this quiz",
-      });
-    }
-
-    // Generate unique session code
-    let sessionCode;
-    let isUnique = false;
-
-    while (!isUnique) {
-      sessionCode = nanoid();
-      const existing = await QuizSession.findOne({ sessionCode });
-      if (!existing) {
-        isUnique = true;
-      }
-    }
-
-    // Create session
-    const session = await QuizSession.create({
-      quiz: quizId,
-      teacher: teacherId,
-      batch: batchId || null,
-      sessionCode,
-      status: "waiting",
-      participants: [],
+    // Check if there is already an active or waiting session for this quiz by this teacher
+    const existingSession = await QuizSession.findOne({ 
+        quiz: quizId, 
+        teacher: userId,
+        status: { $in: ["waiting", "active"] }
     });
 
-    const populatedSession = await QuizSession.findById(session._id)
-      .populate("quiz", "title description timer")
-      .populate("batch", "name");
+    if (existingSession) {
+        return res.status(200).json({
+            success: true,
+            message: "Existing session found",
+            session: existingSession,
+        });
+    }
+
+    // Generate a short unique 6-char code
+    const { customAlphabet } = require('nanoid'); 
+    const nanoid = customAlphabet('ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', 6);
+    const sessionCode = nanoid();
+
+    const newSession = await QuizSession.create({
+      quiz: quizId,
+      teacher: userId,
+      sessionCode: sessionCode,
+      status: "waiting",
+    });
 
     return res.status(201).json({
       success: true,
       message: "Session created successfully",
-      data: populatedSession,
+      session: newSession,
     });
   } catch (error) {
     console.error("Error creating session:", error);
     return res.status(500).json({
       success: false,
-      message: "Failed to create session",
-      error: error.message,
+      message: "Internal Server Error",
     });
   }
 };
 
-// Get session by code (for students joining)
-exports.getSessionByCode = async (req, res) => {
-  try {
-    const { code } = req.params;
+exports.getSession = async (req, res) => {
+    try {
+        const { code } = req.params;
+        const session = await QuizSession.findOne({ sessionCode: code })
+            .populate("quiz")
+            .populate("participants");
+        
+        if (!session) {
+            return res.status(404).json({
+                success: false,
+                message: "Session not found"
+            });
+        }
 
-    const session = await QuizSession.findOne({ sessionCode: code.toUpperCase() })
-      .populate("quiz", "title description timer")
-      .populate("teacher", "username");
+        return res.status(200).json({
+            success: true,
+            session
+        });
 
-    if (!session) {
-      return res.status(404).json({
-        success: false,
-        message: "Session not found",
-      });
+    } catch (error) {
+        console.error("Error fetching session:", error);
+        return res.status(500).json({
+            success: false,
+            message: "Internal Server Error"
+        });
     }
+}
 
-    return res.status(200).json({
-      success: true,
-      data: {
-        sessionCode: session.sessionCode,
-        status: session.status,
-        quiz: session.quiz,
-        teacher: session.teacher,
-        participantCount: session.participants.length,
-      },
-    });
-  } catch (error) {
-    console.error("Error getting session:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Failed to get session",
-      error: error.message,
-    });
-  }
-};
 
-// Get active sessions for teacher
-exports.getActiveSessionsForTeacher = async (req, res) => {
-  try {
-    const teacherId = req.user.id;
+exports.joinSession = async (req, res) => {
+    try {
+        const { code, name } = req.body;
+        
+        const session = await QuizSession.findOne({ sessionCode: code });
+        if(!session) {
+             return res.status(404).json({
+                success: false,
+                message: "Session not found"
+            });
+        }
+        
+        if (session.status === 'ended') {
+             return res.status(400).json({
+                success: false,
+                message: "Session has ended"
+            });
+        }
 
-    const sessions = await QuizSession.find({
-      teacher: teacherId,
-      status: { $in: ["waiting", "active"] },
-    })
-      .populate("quiz", "title description")
-      .populate("batch", "name")
-      .sort({ createdAt: -1 });
+        // Check if user already exists in participants
+        const existingParticipant = session.participants.find(p => p.name === name);
+        
+        // Prevent joining if active and not already a participant
+        if (!existingParticipant && session.status === 'active') {
+             return res.status(400).json({
+                success: false,
+                message: "Quiz has already started"
+            });
+        }
 
-    return res.status(200).json({
-      success: true,
-      data: sessions,
-    });
-  } catch (error) {
-    console.error("Error getting active sessions:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Failed to get active sessions",
-      error: error.message,
-    });
-  }
-};
+        if (!existingParticipant) {
+             session.participants.push({ name });
+             await session.save();
+        }
 
-// Get all sessions for teacher (including ended)
-exports.getAllSessionsForTeacher = async (req, res) => {
-  try {
-    const teacherId = req.user.id;
+        return res.status(200).json({
+            success: true,
+            message: "Joined successfully",
+            session
+        });
 
-    const sessions = await QuizSession.find({
-      teacher: teacherId,
-    })
-      .populate("quiz", "title description")
-      .populate("batch", "name")
-      .sort({ createdAt: -1 });
-
-    return res.status(200).json({
-      success: true,
-      data: sessions,
-    });
-  } catch (error) {
-    console.error("Error getting sessions:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Failed to get sessions",
-      error: error.message,
-    });
-  }
-};
-
-// Get session participants
-exports.getSessionParticipants = async (req, res) => {
-  try {
-    const { id } = req.params;
-
-    const session = await QuizSession.findById(id);
-
-    if (!session) {
-      return res.status(404).json({
-        success: false,
-        message: "Session not found",
-      });
+    } catch (error) {
+        console.error("Error joining session:", error);
+        return res.status(500).json({
+            success: false,
+            message: "Internal Server Error"
+        });
     }
+}
 
-    // Verify teacher owns this session
-    if (session.teacher.toString() !== req.user.id && req.user.role !== "admin") {
-      return res.status(403).json({
-        success: false,
-        message: "You don't have permission to view this session",
-      });
+exports.updateSessionStatus = async (req, res) => {
+    try {
+        const { code, status } = req.body;
+        const session = await QuizSession.findOne({ sessionCode: code });
+        if(!session) {
+            return res.status(404).json({ success: false, message: "Session not found" });
+        }
+        
+        if(session.teacher.toString() !== req.user.id) {
+             return res.status(403).json({ success: false, message: "Unauthorized" });
+        }
+
+        session.status = status;
+        if(status === 'active') session.startedAt = new Date();
+        if(status === 'ended') session.endedAt = new Date();
+        
+        await session.save();
+        
+        return res.status(200).json({ success: true, message: "Status updated" });
+    } catch (error) {
+        console.error("Error updating status:", error);
+        return res.status(500).json({ success: false, message: "Internal Server Error" });
     }
-
-    return res.status(200).json({
-      success: true,
-      data: {
-        participants: session.participants.map((p) => ({
-          id: p._id,
-          name: p.name,
-          joinedAt: p.joinedAt,
-          answersCount: p.answers.length,
-          score: p.score,
-        })),
-      },
-    });
-  } catch (error) {
-    console.error("Error getting participants:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Failed to get participants",
-      error: error.message,
-    });
-  }
-};
-
-// End session
-exports.endSession = async (req, res) => {
-  try {
-    const { id } = req.params;
-
-    const session = await QuizSession.findById(id);
-
-    if (!session) {
-      return res.status(404).json({
-        success: false,
-        message: "Session not found",
-      });
-    }
-
-    // Verify teacher owns this session
-    if (session.teacher.toString() !== req.user.id && req.user.role !== "admin") {
-      return res.status(403).json({
-        success: false,
-        message: "You don't have permission to end this session",
-      });
-    }
-
-    session.status = "ended";
-    session.endedAt = new Date();
-    await session.save();
-
-    return res.status(200).json({
-      success: true,
-      message: "Session ended successfully",
-      data: session,
-    });
-  } catch (error) {
-    console.error("Error ending session:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Failed to end session",
-      error: error.message,
-    });
-  }
-};
-
-// Get session results
-exports.getSessionResults = async (req, res) => {
-  try {
-    const { id } = req.params;
-
-    const session = await QuizSession.findById(id)
-      .populate("quiz", "title description")
-      .populate("teacher", "username");
-
-    if (!session) {
-      return res.status(404).json({
-        success: false,
-        message: "Session not found",
-      });
-    }
-
-    // Get questions to calculate total
-    const questions = await Question.find({ quizId: session.quiz._id });
-
-    // Sort participants by score
-    const leaderboard = session.participants
-      .map((p) => ({
-        id: p._id,
-        name: p.name,
-        score: p.score,
-        totalQuestions: questions.length,
-        completedAt: p.completedAt,
-      }))
-      .sort((a, b) => b.score - a.score);
-
-    return res.status(200).json({
-      success: true,
-      data: {
-        session: {
-          sessionCode: session.sessionCode,
-          quiz: session.quiz,
-          teacher: session.teacher,
-          status: session.status,
-          startedAt: session.startedAt,
-          endedAt: session.endedAt,
-        },
-        leaderboard,
-        totalQuestions: questions.length,
-      },
-    });
-  } catch (error) {
-    console.error("Error getting session results:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Failed to get session results",
-      error: error.message,
-    });
-  }
-};
-
-// Generate QR code for session
-exports.generateQRCode = async (req, res) => {
-  try {
-    const { id } = req.params;
-
-    const session = await QuizSession.findById(id);
-
-    if (!session) {
-      return res.status(404).json({
-        success: false,
-        message: "Session not found",
-      });
-    }
-
-    // Generate join URL
-    const joinUrl = `${process.env.CORS_ORIGIN}/join/${session.sessionCode}`;
-
-    // Generate QR code as data URL
-    const qrCodeDataUrl = await QRCode.toDataURL(joinUrl, {
-      width: 300,
-      margin: 2,
-    });
-
-    return res.status(200).json({
-      success: true,
-      data: {
-        qrCode: qrCodeDataUrl,
-        joinUrl,
-        sessionCode: session.sessionCode,
-      },
-    });
-  } catch (error) {
-    console.error("Error generating QR code:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Failed to generate QR code",
-      error: error.message,
-    });
-  }
-};
+}

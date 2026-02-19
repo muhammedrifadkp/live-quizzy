@@ -10,6 +10,9 @@ const QuizEditor = () => {
   const navigate = useNavigate();
   const { token } = useSelector((state) => state.auth);
   const [loading, setLoading] = useState(false);
+  const [showBulkImport, setShowBulkImport] = useState(false);
+  const [jsonInput, setJsonInput] = useState("");
+  const [originalQuestionIds, setOriginalQuestionIds] = useState([]);
 
   const {
     register,
@@ -56,6 +59,8 @@ const QuizEditor = () => {
           if (quizRes?.data?.success && questionsRes?.data?.success) {
             const quiz = quizRes.data.data;
             const questions = questionsRes.data.data;
+
+            setOriginalQuestionIds(questions.map((q) => q._id));
 
             reset({
               title: quiz.title,
@@ -120,27 +125,20 @@ const QuizEditor = () => {
       }
 
       // 2. Handle Questions
-      // Strategy: Delete all existing questions for this quiz and recreate them?
-      // Or update individually.
-      // Implementation Plan said: "Delete /questions/:id" and "Post /questions".
-      // The backend `deleteQuiz` deletes questions but `deleteQuestion` deletes one.
-      // Let's do a simple approach: For now, I'll delete all questions for this quiz and re-add them to ensure sync (brute force but effective for simple structure).
-      // BUT `deleteQuestion` requires question ID. I don't want to fetch all to delete.
-      // Wait, `createQuestion` takes `quizId`.
 
-      // Better approach:
-      // If we are editing, we can't easily sync without a diff.
-      // Actually, the previous backend code for `deleteQuiz` showed `Question.deleteMany({ quizId: quizId })`.
-      // We can expose a "Delete all questions for quiz" endpoint or just iterate.
-      // Or, since I didn't verify a "bulk update" endpoint, I have to call create/update for each.
+      // Delete removed questions
+      const currentIds = data.questions.map((q) => q.id).filter(Boolean);
+      const idsToDelete = originalQuestionIds.filter(
+        (oid) => !currentIds.includes(oid),
+      );
 
-      // Simplest reliable way for this MVP:
-      // Just creating new questions is easy. Updating is hard without tracking IDs.
-      // Let's assume we just add new questions for now or if ID exists update.
+      for (const delId of idsToDelete) {
+        await apiConnector("DELETE", `/questions/${delId}`, null, {
+          Authorization: `Bearer ${token}`,
+        });
+      }
 
-      // Current backend `createQuestion` returns the created question.
-      // `updateQuestion` requires ID.
-
+      // Create/Update remaining
       // Let's iterate through form data questions.
       for (const q of data.questions) {
         const questionPayload = {
@@ -202,6 +200,54 @@ const QuizEditor = () => {
     setValue(`questions.${qIndex}.options`, updatedOptions);
   };
 
+  const handleBulkImport = () => {
+    try {
+      if (!jsonInput.trim()) {
+        toast.error("Please enter JSON data");
+        return;
+      }
+
+      const parsed = JSON.parse(jsonInput);
+      if (!Array.isArray(parsed)) {
+        throw new Error("Input must be an array of questions");
+      }
+
+      const newQuestions = parsed.map((q, idx) => {
+        if (!q.question || !Array.isArray(q.options) || !q.correctAnswer) {
+          throw new Error(
+            `Question ${idx + 1} is missing required fields (question, options, correctAnswer)`,
+          );
+        }
+
+        // Basic validation for options length? Not strictly required by schema but good for UI
+        // Let's stick to core requirements.
+
+        const options = q.options.map((opt) => ({
+          text: opt,
+          isCorrect: opt === q.correctAnswer,
+        }));
+
+        // Pad with empty options to ensure at least 4 (to match UI fixed inputs)
+        while (options.length < 4) {
+          options.push({ text: "", isCorrect: false });
+        }
+
+        return {
+          questionText: q.question,
+          options: options,
+        };
+      });
+
+      append(newQuestions);
+      setJsonInput("");
+      setShowBulkImport(false);
+      toast.success(`Successfully imported ${newQuestions.length} questions`);
+    } catch (e) {
+      console.error("Import Error:", e);
+      toast.error(e.message || "Invalid JSON format");
+    }
+  };
+
   return (
     <div className="min-h-screen bg-gray-50 p-6 pb-20">
       <div className="max-w-4xl mx-auto">
@@ -209,7 +255,11 @@ const QuizEditor = () => {
           {id ? "Edit Quiz" : "Create New Quiz"}
         </h1>
 
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-8">
+        <form
+          onSubmit={handleSubmit(onSubmit)}
+          className="space-y-8"
+          autoComplete="on"
+        >
           {/* Quiz Details */}
           <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 space-y-4">
             <h2 className="text-xl font-semibold text-gray-800">
@@ -221,6 +271,7 @@ const QuizEditor = () => {
               </label>
               <input
                 {...register("title", { required: true })}
+                autoComplete="on"
                 className="w-full p-3 border rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
                 placeholder="e.g. Math 101 Finals"
               />
@@ -231,6 +282,7 @@ const QuizEditor = () => {
               </label>
               <textarea
                 {...register("description", { required: true })}
+                autoComplete="on"
                 className="w-full p-3 border rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
                 rows="3"
                 placeholder="Brief description of the quiz"
@@ -262,6 +314,52 @@ const QuizEditor = () => {
                 </label>
               </div>
             </div>
+          </div>
+
+          {/* Bulk Import Section */}
+          <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 space-y-4">
+            <div className="flex justify-between items-center">
+              <button
+                type="button"
+                onClick={() => setShowBulkImport(!showBulkImport)}
+                className="text-indigo-600 font-medium hover:text-indigo-800 flex items-center gap-2"
+              >
+                {showBulkImport ? "Hide Import" : "Import Questions from JSON"}
+              </button>
+            </div>
+
+            {showBulkImport && (
+              <div className="space-y-4 animate-in fade-in slide-in-from-top-2 duration-200">
+                <p className="text-sm text-gray-500">
+                  Paste your JSON array of questions below. Format:
+                  <pre className="mt-2 bg-gray-50 p-2 rounded text-xs overflow-x-auto">
+                    {`[
+  {
+    "question": "Question text",
+    "options": ["Option 1", "Option 2", "Option 3", "Option 4"],
+    "correctAnswer": "Option 2"
+  }
+]`}
+                  </pre>
+                </p>
+                <textarea
+                  value={jsonInput}
+                  onChange={(e) => setJsonInput(e.target.value)}
+                  className="w-full p-3 border rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none font-mono text-sm"
+                  rows="10"
+                  placeholder="Results in..."
+                />
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={handleBulkImport}
+                    className="bg-indigo-600 text-white px-4 py-2 rounded-lg hover:bg-indigo-700 transition-colors"
+                  >
+                    Parse & Import
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Questions */}

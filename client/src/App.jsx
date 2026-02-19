@@ -11,6 +11,9 @@ import QuizAnalytics from "./pages/QuizAnalytics";
 import PublicQuizLanding from "./pages/PublicQuizLanding";
 import PublicQuizTake from "./pages/PublicQuizTake";
 import PublicQuizResult from "./pages/PublicQuizResult";
+import QuizHistory from "./pages/QuizHistory";
+import TeacherLiveQuiz from "./pages/TeacherLiveQuiz";
+import StudentQuiz from "./pages/StudentQuiz";
 import { useSelector } from "react-redux";
 
 // New real-time quiz pages (Keeping specific legacy ones if needed, but per plan removing deprecated ones)
@@ -45,6 +48,16 @@ function App() {
             <ProtectedRoute>
               <DashboardLayout>
                 <TeacherDashboard />
+              </DashboardLayout>
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/dashboard/history"
+          element={
+            <ProtectedRoute>
+              <DashboardLayout>
+                <QuizHistory />
               </DashboardLayout>
             </ProtectedRoute>
           }
@@ -85,7 +98,21 @@ function App() {
         <Route path="/q/:id/take" element={<PublicQuizTake />} />
         <Route path="/q/:id/result" element={<PublicQuizResult />} />
 
+        {/* Real-time Quiz Routes */}
+        <Route
+          path="/teacher/live/:id"
+          element={
+            <ProtectedRoute>
+              <TeacherLiveQuiz />
+            </ProtectedRoute>
+          }
+        />
+        <Route path="/live/join" element={<StudentQuiz />} />
+        <Route path="/live/join/:code" element={<StudentQuiz />} />
+        <Route path="/live/:code" element={<StudentQuiz />} />
+
         {/* Legacy/Other routes? keeping minimal */}
+        <Route path="*" element={<div>404 Not Found</div>} />
       </Routes>
     </div>
   );

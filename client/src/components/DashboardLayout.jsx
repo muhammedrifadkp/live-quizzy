@@ -83,10 +83,11 @@ const DashboardLayout = ({ children }) => {
                     icon={FaPlus}
                     label="Create"
                   />
+                  <NavItem icon={FaList} label="Quizzes" />
                   <NavItem
-                    to="/dashboard/quizes"
-                    icon={FaList}
-                    label="Quizzes"
+                    to="/dashboard/history"
+                    icon={FaHistory}
+                    label="History"
                   />
                 </>
               ) : (

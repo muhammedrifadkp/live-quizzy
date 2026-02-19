@@ -11,6 +11,7 @@ const {
   getQuizById,
   attemptQuiz,
   getQuizAttempts,
+  getTeacherQuizHistory,
   getPublicQuiz
 } = require("../controllers/quizController");
 
@@ -22,6 +23,7 @@ const {
 } = require("../controllers/questionController");
 
 const { login, register } = require("../controllers/userController");
+const { createSession, getSession, joinSession, updateSessionStatus } = require("../controllers/sessionController");
 
 // User Authentication
 router.post("/login", login);
@@ -34,6 +36,13 @@ router.get("/quizzes/:id", authMiddleware, getQuizById); // Teacher view (with c
 router.put("/quizzes/:id", authMiddleware, updateQuiz);
 router.delete("/quizzes/:id", authMiddleware, deleteQuiz);
 router.get("/quizzes/:id/attempts", authMiddleware, getQuizAttempts);
+router.get("/teacher/history", authMiddleware, getTeacherQuizHistory);
+
+// Session Routes (Real-time Quiz)
+router.post("/sessions", authMiddleware, createSession); // Create new session
+router.post("/sessions/status", authMiddleware, updateSessionStatus); // Update status
+router.get("/sessions/:code", getSession); // Get session info (public/protected depending on need)
+router.post("/sessions/join", joinSession); // Student joins (public)
 
 // Question routes (Teacher - Protected)
 router.get("/questions/:id", authMiddleware, getQuizQuestions); // Get questions for a quiz

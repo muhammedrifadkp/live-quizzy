@@ -6,6 +6,11 @@ const attemptSchema = new mongoose.Schema({
       type: String,
       required: true
     },
+    userId: {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
     quizId: {
       type: Schema.Types.ObjectId,
       ref: 'Quiz',

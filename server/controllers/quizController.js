@@ -90,17 +90,9 @@ exports.deleteQuiz = async (req, res) => {
         return res.status(403).json({ success: false, message: "Unauthorized"});
     }
 
-    const questions = await Question.find({ quiz: quizId }); // Note: Question model uses quizId usually, check schema. Assuming 'quiz' or 'quizId' based on previous code. Previous code had 'quiz: quizId' in deleteQuiz but 'quizId' in attemptQuiz. Let's start with checking question schema effectively. 
-    // The previous code in deleteQuiz used `Question.find({ quiz: quizId })`.
-    // The previous code in createQuestion used `quizId`.
-    // Let's assume Question model has `quizId`.
-    
-    // Correction based on commonly used patterns and typical mongoose usage:
-    // If createQuestion uses `quizId`, then Question schema likely has `quizId`.
-    // The previous deleteQuiz might have been buggy or I misread.
-    // I'll use `quizId` as per `createQuestion` in previous file view.
-
+    // Clean up related data
     await Question.deleteMany({ quizId: quizId });
+    await Attempt.deleteMany({ quizId: quizId });
 
     await Quiz.findByIdAndDelete(quizId);
 
@@ -164,7 +156,7 @@ exports.getQuizById = async (req, res) => {
 // ✅ Anonymous Attempt
 exports.attemptQuiz = async (req, res) => {
   try {
-    const { quizId, answers, studentName } = req.body;
+    const { quizId, answers, studentName, userId } = req.body;
 
     if (!studentName || !quizId || !answers) {
          return res.status(400).json({ success: false, error: "Missing fields" });
@@ -173,6 +165,14 @@ exports.attemptQuiz = async (req, res) => {
     const quiz = await Quiz.findById(quizId);
     if (!quiz) {
       return res.status(404).json({ success: false, error: "Quiz not found" });
+    }
+
+    // One-time attempt check for logged-in users
+    if (userId) {
+        const existingAttempt = await Attempt.findOne({ quizId, userId });
+        if(existingAttempt) {
+            return res.status(400).json({ success: false, error: "You have already attempted this quiz." });
+        }
     }
 
     const questions = await Question.find({ quizId });
@@ -198,14 +198,27 @@ exports.attemptQuiz = async (req, res) => {
       }
     }
 
-    const attempt = new Attempt({
+    const attemptPayload = {
       studentName,
       quizId,
       score,
       totalQuestions: questions.length,
       answers: answersArray,
-    });
+    };
+
+    if (userId) {
+        attemptPayload.userId = userId;
+    }
+
+    const attempt = new Attempt(attemptPayload);
     await attempt.save();
+
+    // Update User's attemptedQuizzes
+    if (userId) {
+        await User.findByIdAndUpdate(userId, {
+            $addToSet: { attemptedQuizzes: quizId }
+        });
+    }
 
     return res.status(200).json({
       success: true,
@@ -241,6 +254,63 @@ exports.getQuizAttempts = async (req, res) => {
     });
   } catch (e) {
     console.error("ERROR FETCHING QUIZ ATTEMPTS:", e.message);
+    return res.status(500).json({
+      success: false,
+      error: "Internal server error",
+    });
+  }
+};
+
+// ✅ Aggegrated History for Teacher
+exports.getTeacherQuizHistory = async (req, res) => {
+  try {
+    const userId = req.user.id;
+
+    // 1. Get all quizzes created by the user
+    const quizzes = await Quiz.find({ createdBy: userId }).select("_id title createdAt");
+
+    if (!quizzes.length) {
+      return res.status(200).json({
+        success: true,
+        data: [],
+      });
+    }
+
+    const quizIds = quizzes.map((q) => q._id);
+
+    // 2. Aggregate attempts for these quizzes
+    const attemptsStats = await Attempt.aggregate([
+      { $match: { quizId: { $in: quizIds } } },
+      {
+        $group: {
+          _id: "$quizId",
+          totalAttempts: { $sum: 1 },
+          avgScore: { $avg: "$score" },
+        },
+      },
+    ]);
+
+    // 3. Merge stats into quizzes
+    const historyData = quizzes.map((quiz) => {
+      const stats = attemptsStats.find((s) => s._id.toString() === quiz._id.toString());
+      return {
+        _id: quiz._id,
+        title: quiz.title,
+        createdAt: quiz.createdAt,
+        totalAttempts: stats ? stats.totalAttempts : 0,
+        avgScore: stats ? Math.round(stats.avgScore * 10) / 10 : 0, // Round to 1 decimal
+      };
+    });
+    
+    // Sort by most recent
+    historyData.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+
+    return res.status(200).json({
+      success: true,
+      data: historyData,
+    });
+  } catch (e) {
+    console.error("ERROR FETCHING TEACHER HISTORY:", e);
     return res.status(500).json({
       success: false,
       error: "Internal server error",

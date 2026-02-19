@@ -109,6 +109,7 @@ const LogIn = () => {
                 <input
                   id="email"
                   placeholder="you@example.com"
+                  autoComplete="email"
                   className={`w-full px-4 py-3 bg-gray-50 border-2 rounded-xl text-gray-900 placeholder-gray-400 transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent ${
                     errors?.email
                       ? "border-red-400 focus:ring-red-500"
@@ -155,6 +156,7 @@ const LogIn = () => {
                 <input
                   id="password"
                   placeholder="Enter your password"
+                  autoComplete="current-password"
                   className={`w-full px-4 py-3 pr-12 bg-gray-50 border-2 rounded-xl text-gray-900 placeholder-gray-400 transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent ${
                     errors?.password
                       ? "border-red-400 focus:ring-red-500"

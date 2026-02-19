@@ -1,14 +1,18 @@
-import React, { useEffect, useState } from "react";
-import { useParams, useNavigate } from "react-router-dom";
-import toast from "react-hot-toast";
-import { apiConnector } from "../services/apiConnector";
+import { useSelector } from "react-redux";
 
 const PublicQuizLanding = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { user } = useSelector((state) => state.auth);
   const [quiz, setQuiz] = useState(null);
   const [loading, setLoading] = useState(true);
   const [name, setName] = useState("");
+
+  useEffect(() => {
+    if (user && user.username) {
+      setName(user.username);
+    }
+  }, [user]);
 
   useEffect(() => {
     const fetchQuiz = async () => {
